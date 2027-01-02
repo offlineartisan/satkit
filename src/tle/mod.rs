@@ -637,6 +637,8 @@ impl TLE {
     /// ```
     ///
     pub fn to_2line(&self) -> Result<[String; 2]> {
+        use std::fmt::Write;
+
         // Epoch as (YY, DOY.fraction)
         let (yy, doy) = self.epoch_to_tle_ydoy()?;
 
@@ -657,7 +659,6 @@ impl TLE {
         };
 
         // ------- Build Line 1 -------
-        let sat5 = format!("{:<5}", sat_alpha5); // cols 3-7
 
         // International designator triplet.
         // Last 2 digits of launch year, 3-digit launch number within year, 3-character piece identifier.
@@ -667,36 +668,34 @@ impl TLE {
         {
             return Err(Error::InvalidIntlDesig(self.intl_desig.clone()));
         }
-        let desig = format!("{:<8}", self.intl_desig); // cols 10-17
 
-        let epoch = format!("{:0>2}{:012.8}", yy, doy); // cols 19-32
-        let ndot = format!("{}{}", ndot_sign, ndot_body); // cols 34-43 (10 chars total)
-        let nddot = format!("{}{}{}", nddot_sign, nddot_mant, nddot_exp2); // cols 45-52 (8 chars)
-        let bstar = format!("{}{}{}", bstar_sign, bstar_mant, bstar_exp2); // cols 54-61 (8 chars)
-                                                                           // Wrap to the column width (see the doc comment)
-        let elem_no = format!("{:>4}", self.element_num.max(0) % 10_000); // cols 65-68
-
-        let mut l1 = format!(
-            "1 {sat5}{} {desig} {epoch} {ndot} {nddot} {bstar} {et} {elem_no}",
-            self.classification
-        );
+        // Wrap the counters to their column widths (see the doc comment).
+        let elem_no = self.element_num.max(0) % 10_000;
+        let mut l1 = String::with_capacity(69);
+        write!(
+            l1,
+            "1 {sat_alpha5}{} {:<8} {yy:0>2}{doy:012.8} {ndot_sign}{ndot_body} \
+             {nddot_sign}{nddot_mant}{nddot_exp2} {bstar_sign}{bstar_mant}{bstar_exp2} {et} {elem_no:>4}",
+            self.classification, self.intl_desig
+        )
+        .unwrap();
 
         let cksum1 = tle_formatter::tle_checksum(&l1);
         l1.push(char::from(b'0' + cksum1));
 
         // ------- Build Line 2 -------
-        let incl = format!("{:8.4}", self.inclination);
-        let raan = format!("{:8.4}", self.raan);
         if !(0.0..1.0).contains(&self.eccen) {
             return Err(Error::EccentricityOutOfRange(self.eccen));
         }
-        let ecc7 = format!("{:0>7}", (self.eccen * 1.0e7 + 0.5).floor() as u64);
-        let argp = format!("{:8.4}", self.arg_of_perigee);
-        let mean_anom = format!("{:8.4}", self.mean_anomaly);
-        let n = format!("{:11.8}", self.mean_motion);
-        let rev = format!("{:>5}", self.rev_num.max(0) % 100_000);
-
-        let mut l2 = format!("2 {sat_alpha5:<5} {incl} {raan} {ecc7} {argp} {mean_anom} {n}{rev}");
+        let ecc7 = (self.eccen * 1.0e7 + 0.5).floor() as u64;
+        let rev = self.rev_num.max(0) % 100_000;
+        let mut l2 = String::with_capacity(69);
+        write!(
+            l2,
+            "2 {sat_alpha5} {:8.4} {:8.4} {ecc7:0>7} {:8.4} {:8.4} {:11.8}{rev:>5}",
+            self.inclination, self.raan, self.arg_of_perigee, self.mean_anomaly, self.mean_motion
+        )
+        .unwrap();
 
         // Ensure 68 chars before checksum (line-2 is stable with these widths)
         if l2.len() != 68 {
@@ -878,10 +877,8 @@ impl TLE {
         match sat_num {
             i @ 0..=99999 => Ok(format!("{:0>5}", i)),
             i @ 100000..=339999 => {
-                let c = ALPHA5_MATCHING
-                    .chars()
-                    .nth(i as usize / 10000 - 10)
-                    .unwrap();
+                // Each Alpha-5 prefix is a single ASCII byte.
+                let c = char::from(ALPHA5_MATCHING.as_bytes()[i as usize / 10000 - 10]);
                 Ok(format!("{c}{:0>4}", i % 10000))
             }
             _i @ 340000.. => Err(Error::SatNumTooLargeForAlpha5),
@@ -1906,6 +1903,17 @@ mod tests {
         assert_eq!(l1, line1, "Line 1 must match original");
         assert_eq!(l2, line2, "Line 2 must match original");
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_2line_alpha5_with_blank_designator() -> Result<()> {
+        let line1 = "1 A0624C          24025.50000000 -.00000208 -31144-4  25222-3 4 39420";
+        let line2 = "2 A0624  30.4000 358.4000 0303088 156.8000 334.4000  4.04000000422553";
+        let tle = TLE::load_2line(line1, line2)?;
+
+        assert_eq!(tle.sat_num, 100624);
+        assert_eq!(tle.to_2line()?, [line1, line2]);
         Ok(())
     }
 
